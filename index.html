@@ -286,7 +286,7 @@
                 <div class="spotify-title">🎵 Spotify není připojené</div>
                 <div class="spotify-small" id="spotify-redirect-info"></div>
             </div>
-            <button class="btn btn-sm" style="background:#1db954; color:#000;" onclick="spotifyLogin()">Připojit</button>
+            <button class="btn btn-sm" id="spotify-login-btn" style="background:#1db954; color:#000;" onclick="spotifyLogin()">Připojit</button>
         </div>
     </div>
  
@@ -601,13 +601,20 @@
  
         function spotifyRenderState() {
             const bar = document.getElementById("spotify-bar");
-            if (!SPOTIFY_CLIENT_ID) {
-                bar.style.display = "none";
-                document.body.classList.remove("has-spotify");
-                return;
-            }
             bar.style.display = "block";
             document.body.classList.add("has-spotify");
+ 
+            if (!SPOTIFY_CLIENT_ID) {
+                // Lišta je vidět i bez nastavení - ukáže, co chybí
+                document.getElementById("spotify-connected").style.display = "none";
+                document.getElementById("spotify-login").style.display = "flex";
+                document.getElementById("spotify-login-btn").style.display = "none";
+                document.querySelector("#spotify-login .spotify-title").innerText = "🎵 Spotify: chybí Client ID v kódu";
+                document.getElementById("spotify-redirect-info").innerText = "Adresa pro Spotify: " + SPOTIFY_REDIRECT_URI;
+                return;
+            }
+            document.getElementById("spotify-login-btn").style.display = "inline-flex";
+            document.querySelector("#spotify-login .spotify-title").innerText = "🎵 Spotify není připojené";
  
             const loggedIn = !!spotifyGetTokens();
             document.getElementById("spotify-connected").style.display = loggedIn ? "flex" : "none";
@@ -894,6 +901,40 @@
             return ex.sets
                 .filter(s => s.reps !== "")
                 .map(s => ({ vaha: num(s.weight), opakovani: num(s.reps) }));
+        }
+ 
+        // Rekord z celé Google Tabulky (Apps Script akce getRecord)
+        async function fetchRecord(exerciseName) {
+            if (!navigator.onLine || !GOOGLE_SCRIPT_URL) return null;
+            try {
+                const res = await fetchWithTimeout(
+                    `${GOOGLE_SCRIPT_URL}?action=getRecord&exercise=${encodeURIComponent(exerciseName)}`,
+                    {},
+                    HISTORY_TIMEOUT_MS
+                );
+                const data = await res.json();
+                if (data && typeof data.vaha !== "undefined" && typeof data.opakovani !== "undefined") return data;
+                return null;
+            } catch(e) {
+                return null;
+            }
+        }
+ 
+        // Spojí rekord z tabulky s rekordem v telefonu - platí ten lepší
+        function mergeRecord(exerciseName, serverRecord) {
+            if (!serverRecord) return;
+            const candidate = { vaha: num(serverRecord.vaha), opakovani: num(serverRecord.opakovani) };
+            if (candidate.opakovani <= 0) return;
+            const records = getRecords();
+            const local = records[exerciseName];
+            if (isBetterSet(candidate, local)) {
+                records[exerciseName] = { vaha: candidate.vaha, opakovani: candidate.opakovani, datum: serverRecord.datum || "" };
+            } else if (local && local.vaha === candidate.vaha && local.opakovani === candidate.opakovani && !local.datum) {
+                local.datum = serverRecord.datum || "";
+            } else {
+                return;
+            }
+            localStorage.setItem("gym_records", JSON.stringify(records));
         }
  
         async function fetchLastPerformance(exerciseName) {
@@ -1223,6 +1264,14 @@
             const block = document.getElementById(`ex-block-${newIdx}`);
             if (block) block.scrollIntoView({ behavior: "smooth", block: "start" });
  
+            fetchRecord(exerciseName).then(rec => {
+                if (!rec) return;
+                mergeRecord(exerciseName, rec);
+                if (!currentWorkout) return;
+                const idx = currentWorkout.exercises.indexOf(newEx);
+                if (idx !== -1) refreshExercise(idx);
+            });
+ 
             fetchLastPerformance(exerciseName).then(history => {
                 if (!history || history.length === 0) return;
                 saveHistoryToCache(exerciseName, history);
@@ -1244,6 +1293,20 @@
                 return `Minule: ${formatted}`;
             }
             return "Minule: Žádný předchozí záznam";
+        }
+ 
+        // Šedá nápověda v prázdném políčku:
+        // 1) stejná série z minulého tréninku, 2) jinak předchozí dnešní série
+        function placeholderFor(ex, setIdx) {
+            const hist = Array.isArray(ex.history) ? ex.history : [];
+            const h = hist[setIdx];
+            if (h) return { weight: fmt(num(h.vaha)), reps: String(num(h.opakovani)) };
+ 
+            const prev = setIdx > 0 ? ex.sets[setIdx - 1] : null;
+            return {
+                weight: prev && prev.weight !== "" ? fmt(num(prev.weight)) : "kg",
+                reps: prev && prev.reps !== "" ? String(num(prev.reps)) : "opakování"
+            };
         }
  
         function chip(diff, label, unit) {
@@ -1362,9 +1425,9 @@
  
                 let setsHtml = "";
                 ex.sets.forEach((set, setIdx) => {
-                    const h = hist[setIdx];
-                    const wPlaceholder = h ? fmt(num(h.vaha)) : "kg";
-                    const rPlaceholder = h ? num(h.opakovani) : "opakování";
+                    const hint = placeholderFor(ex, setIdx);
+                    const wPlaceholder = hint.weight;
+                    const rPlaceholder = hint.reps;
                     setsHtml += `
                         <tr>
                             <td><strong>${setIdx + 1}. série</strong></td>
@@ -1427,11 +1490,11 @@
                 const cmpEl = document.getElementById(`cmp-${exIdx}-${setIdx}`);
                 if (cmpEl) cmpEl.innerHTML = compareSetHtml(ex, setIdx);
  
-                const h = hist[setIdx];
+                const hint = placeholderFor(ex, setIdx);
                 const wEl = document.getElementById(`w-${exIdx}-${setIdx}`);
                 const rEl = document.getElementById(`r-${exIdx}-${setIdx}`);
-                if (wEl) wEl.placeholder = h ? fmt(num(h.vaha)) : "kg";
-                if (rEl) rEl.placeholder = h ? String(num(h.opakovani)) : "opakování";
+                if (wEl) wEl.placeholder = hint.weight;
+                if (rEl) rEl.placeholder = hint.reps;
             });
  
             calculateTotalVolume();
@@ -1457,11 +1520,9 @@
             // Nová série = pořád pauza, dokud nezadáš váhu.
             startResting();
  
-            const lastSet = currentWorkout.exercises[exIdx].sets.slice(-1)[0];
-            currentWorkout.exercises[exIdx].sets.push({
-                weight: lastSet ? lastSet.weight : "",
-                reps: lastSet ? lastSet.reps : ""
-            });
+            // Nová série je PRÁZDNÁ. Čísla z minula / z předchozí série jsou
+            // jen šedá nápověda. Pauza tak skončí přesně ve chvíli, kdy napíšeš váhu.
+            currentWorkout.exercises[exIdx].sets.push({ weight: "", reps: "" });
             persistCurrentWorkout();
             renderWorkoutExercises();
         }
