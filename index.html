@@ -25,7 +25,7 @@
         }
 
         * { box-sizing: border-box; margin: 0; padding: 0; font-family: system-ui, -apple-system, sans-serif; }
-        body { background-color: var(--bg-color); color: var(--text-main); padding: 16px; max-width: 800px; margin: 0 auto; }
+        body { background-color: var(--bg-color); color: var(--text-main); padding: 16px 16px 90px 16px; max-width: 800px; margin: 0 auto; }
         header {
             display: grid;
             grid-template-columns: 40px 1fr 40px;
@@ -498,6 +498,8 @@
         window.onload = function() {
             loadUserProfile();
             loadExerciseDatabase();
+            loadRestTarget();
+            renderTemplateUI();
             checkOnlineStatus();
             updatePendingBanner();
             restoreActiveWorkout();
@@ -520,8 +522,60 @@
             // Pojistka: každou minutu zkusit odeslat, co čeká
             setInterval(processPendingQueue, 60000);
 
+            // Zvuk pro konec pauzy se odemkne prvním dotykem
+            document.addEventListener("touchend", unlockAudio, { passive: true });
+            document.addEventListener("click", unlockAudio, { passive: true });
+
+            // Offline spuštění: uloží aplikaci do telefonu (soubor sw.js)
+            if ("serviceWorker" in navigator && window.location.protocol === "https:") {
+                navigator.serviceWorker.register("sw.js").catch(() => {});
+            }
+
             spotifyInit();
         };
+
+        function closeModal(id) {
+            document.getElementById(id).style.display = "none";
+        }
+
+        // ---------- ZÁLOHA DAT ----------
+
+        async function exportBackup() {
+            const data = {};
+            for (let i = 0; i < localStorage.length; i++) {
+                const key = localStorage.key(i);
+                if (key && key.startsWith("gym_")) data[key] = localStorage.getItem(key);
+            }
+            const text = JSON.stringify({ zalohaTreninkovehoDeniku: 1, data: data });
+            try {
+                await navigator.clipboard.writeText(text);
+                alert("Záloha je zkopírovaná. Vlož ji třeba do Poznámek, ať ji máš uloženou.");
+            } catch(e) {
+                prompt("Zkopíruj celý tento text (podrž prst v políčku a vyber Vybrat vše, pak Kopírovat):", text);
+            }
+        }
+
+        function importBackup() {
+            const text = prompt("Vlož sem text zálohy:");
+            if (!text) return;
+            let parsed;
+            try {
+                parsed = JSON.parse(text);
+            } catch(e) {
+                alert("Tohle není platná záloha. Zkontroluj, že jsi zkopíroval celý text.");
+                return;
+            }
+            if (!parsed || !parsed.zalohaTreninkovehoDeniku || typeof parsed.data !== "object") {
+                alert("Tohle není záloha tréninkového deníku.");
+                return;
+            }
+            if (!confirm("Přepsat data v této aplikaci zálohou?")) return;
+            Object.keys(parsed.data).forEach(key => {
+                if (key.startsWith("gym_")) localStorage.setItem(key, parsed.data[key]);
+            });
+            alert("Záloha je obnovená. Aplikace se teď načte znovu.");
+            window.location.reload();
+        }
 
         // ---------- SPOTIFY ----------
         // Funguje jako dálkové ovládání: hudba hraje ve Spotify v telefonu,
@@ -1453,6 +1507,8 @@
 
         function startWorkout() {
             const type = document.getElementById("workout-type").value;
+            const templateId = document.getElementById("template-select").value;
+            const template = getTemplates().find(t => t.id === templateId);
             const now = Date.now();
             currentWorkout = {
                 id: now,
@@ -1463,10 +1519,117 @@
                 isResting: true,
                 restStartTimestamp: now,
                 totalRestSeconds: 0,
+                // Před první sérií se upozornění na konec pauzy neukazuje
+                restAlerted: true,
                 exercises: []
             };
             persistCurrentWorkout();
             uiStartWorkout();
+
+            // Šablona: načíst všechny cviky najednou
+            if (template) {
+                template.exercises.forEach(name => addExerciseToWorkout(name, { scroll: false }));
+                window.scrollTo({ top: 0 });
+            }
+            document.getElementById("template-select").value = "";
+        }
+
+        // ---------- ŠABLONY ----------
+
+        function getTemplates() {
+            try {
+                const t = JSON.parse(localStorage.getItem("gym_templates") || "[]");
+                return Array.isArray(t) ? t : [];
+            } catch(e) {
+                return [];
+            }
+        }
+
+        function saveTemplates(templates) {
+            localStorage.setItem("gym_templates", JSON.stringify(templates));
+            renderTemplateUI();
+        }
+
+        function renderTemplateUI() {
+            const templates = getTemplates();
+
+            const select = document.getElementById("template-select");
+            const current = select.value;
+            select.innerHTML = '<option value="">-- Bez šablony --</option>';
+            templates.forEach(t => {
+                const opt = document.createElement("option");
+                opt.value = t.id;
+                opt.textContent = `${t.name} (${t.type}, cviků: ${t.exercises.length})`;
+                select.appendChild(opt);
+            });
+            if (templates.some(t => t.id === current)) select.value = current;
+
+            const list = document.getElementById("template-list");
+            list.innerHTML = "";
+            if (templates.length === 0) {
+                list.innerHTML = '<div style="font-size:0.8rem; color: var(--text-muted);">Zatím žádné. Během tréninku klikni na „💾 Uložit jako šablonu“.</div>';
+                return;
+            }
+            templates.forEach(t => {
+                const item = document.createElement("div");
+                item.className = "template-item";
+
+                const info = document.createElement("div");
+                const title = document.createElement("strong");
+                title.textContent = `${t.name} (${t.type})`;
+                const detail = document.createElement("small");
+                detail.textContent = t.exercises.join(", ");
+                info.appendChild(title);
+                info.appendChild(detail);
+
+                const del = document.createElement("button");
+                del.className = "btn btn-sm btn-danger";
+                del.innerText = "Smazat";
+                del.onclick = () => deleteTemplate(t.id);
+
+                item.appendChild(info);
+                item.appendChild(del);
+                list.appendChild(item);
+            });
+        }
+
+        function onTemplateSelect() {
+            const id = document.getElementById("template-select").value;
+            const template = getTemplates().find(t => t.id === id);
+            if (template) document.getElementById("workout-type").value = template.type;
+        }
+
+        function deleteTemplate(id) {
+            const template = getTemplates().find(t => t.id === id);
+            if (!template) return;
+            if (!confirm(`Smazat šablonu "${template.name}"?`)) return;
+            saveTemplates(getTemplates().filter(t => t.id !== id));
+        }
+
+        function saveCurrentAsTemplate() {
+            if (!currentWorkout || currentWorkout.exercises.length === 0) {
+                alert("Nejdřív přidej do tréninku cviky.");
+                return;
+            }
+            const name = prompt("Název šablony (například PUSH A):", currentWorkout.type);
+            if (!name || !name.trim()) return;
+
+            const templates = getTemplates();
+            const exercises = [];
+            currentWorkout.exercises.forEach(e => {
+                if (!exercises.includes(e.name)) exercises.push(e.name);
+            });
+
+            const existingIdx = templates.findIndex(t => t.name.toLowerCase() === name.trim().toLowerCase());
+            if (existingIdx !== -1) {
+                if (!confirm(`Šablona "${templates[existingIdx].name}" už existuje. Přepsat ji?`)) return;
+                templates[existingIdx].type = currentWorkout.type;
+                templates[existingIdx].exercises = exercises;
+            } else {
+                templates.push({ id: String(Date.now()), name: name.trim(), type: currentWorkout.type, exercises: exercises });
+            }
+            saveTemplates(templates);
+            alert(`Šablona "${name.trim()}" je uložená (cviků: ${exercises.length}).`);
         }
 
         function uiStartWorkout() {
@@ -1486,6 +1649,7 @@
             document.getElementById("workout-setup").style.display = "block";
             document.getElementById("timer").style.display = "none";
             document.getElementById("panel-title").innerText = "Zahájit trénink";
+            renderTemplateUI();
             window.scrollTo({ top: 0 });
         }
 
@@ -1506,8 +1670,98 @@
             if (!currentWorkout.isResting) {
                 currentWorkout.isResting = true;
                 currentWorkout.restStartTimestamp = Date.now();
+                currentWorkout.restAlerted = false;
+                currentWorkout.restAlertShown = false;
                 persistCurrentWorkout();
             }
+        }
+
+        // ---------- ODPOČET PAUZY ----------
+
+        let restTargetSec = 120;
+        let audioCtx = null;
+
+        function loadRestTarget() {
+            const saved = localStorage.getItem("gym_rest_target");
+            restTargetSec = saved === null ? 120 : (Number(saved) || 0);
+            document.getElementById("rest-target").value = String(restTargetSec);
+        }
+
+        function saveRestTarget() {
+            restTargetSec = Number(document.getElementById("rest-target").value) || 0;
+            localStorage.setItem("gym_rest_target", String(restTargetSec));
+        }
+
+        // Zvuk v iPhonu jde pustit až po prvním dotyku na obrazovku
+        function unlockAudio() {
+            try {
+                if (!audioCtx) {
+                    const AC = window.AudioContext || window.webkitAudioContext;
+                    if (AC) audioCtx = new AC();
+                }
+                if (audioCtx && audioCtx.state === "suspended") audioCtx.resume();
+            } catch(e) {}
+        }
+
+        function playRestAlert() {
+            if (navigator.vibrate) {
+                try { navigator.vibrate([300, 150, 300, 150, 300]); } catch(e) {}
+            }
+            if (!audioCtx) return;
+            try {
+                const start = audioCtx.currentTime + 0.05;
+                [0, 0.3, 0.6].forEach(offset => {
+                    const osc = audioCtx.createOscillator();
+                    const gain = audioCtx.createGain();
+                    osc.type = "sine";
+                    osc.frequency.value = 880;
+                    gain.gain.setValueAtTime(0.0001, start + offset);
+                    gain.gain.exponentialRampToValueAtTime(0.4, start + offset + 0.02);
+                    gain.gain.exponentialRampToValueAtTime(0.0001, start + offset + 0.2);
+                    osc.connect(gain);
+                    gain.connect(audioCtx.destination);
+                    osc.start(start + offset);
+                    osc.stop(start + offset + 0.22);
+                });
+            } catch(e) {}
+        }
+
+        function updateRestUi(currentRestSec) {
+            const label = document.getElementById("rest-label");
+            const display = document.getElementById("current-rest-display");
+            const box = document.getElementById("status-box");
+            const alertEl = document.getElementById("rest-alert");
+
+            const resting = currentWorkout && currentWorkout.isResting;
+            const useTarget = resting && restTargetSec > 0;
+            const over = useTarget && currentRestSec >= restTargetSec;
+
+            if (useTarget && !over) {
+                label.innerText = "Pauza zbývá";
+                display.innerText = formatMMSS(restTargetSec - currentRestSec);
+                display.style.color = "var(--warning)";
+            } else if (over) {
+                label.innerText = "Pauza navíc";
+                display.innerText = "+" + formatMMSS(currentRestSec - restTargetSec);
+                display.style.color = "var(--success)";
+            } else {
+                label.innerText = "Pauza";
+                display.innerText = formatMMSS(currentRestSec);
+                display.style.color = "var(--warning)";
+            }
+
+            // restAlerted: false = upozornění teprve přijde, true = už bylo
+            // (nebo se nemá ukázat, třeba před první sérií tréninku)
+            if (over && currentWorkout.restAlerted === false) {
+                currentWorkout.restAlerted = true;
+                currentWorkout.restAlertShown = true;
+                persistCurrentWorkout();
+                playRestAlert();
+            }
+
+            const visible = over && currentWorkout.restAlertShown === true;
+            alertEl.style.display = visible ? "block" : "none";
+            box.classList.toggle("rest-over", visible);
         }
 
         // Ukončí počítání pauzy a připočte uplynulý čas k celkové pauze.
@@ -1521,6 +1775,7 @@
                 currentWorkout.totalRestSeconds = (currentWorkout.totalRestSeconds || 0) + Math.max(0, elapsed);
                 currentWorkout.isResting = false;
                 currentWorkout.restStartTimestamp = null;
+                currentWorkout.restAlertShown = false;
                 persistCurrentWorkout();
             }
         }
@@ -1548,7 +1803,7 @@
                 const netSec = Math.max(0, totalSec - totalRestDisplay);
 
                 document.getElementById("timer").innerText = formatSeconds(totalSec);
-                document.getElementById("current-rest-display").innerText = formatMMSS(currentRestSec);
+                updateRestUi(currentRestSec);
                 document.getElementById("net-time-display").innerText = formatSeconds(netSec);
 
                 const burned = calculateBurnedCalories(netSec, currentWorkout.type);
@@ -1591,8 +1846,9 @@
 
         // Cvik se přidá OKAMŽITĚ (s historií uloženou v telefonu).
         // Historie ze serveru se dotáhne na pozadí, pokud je signál.
-        function addExerciseToWorkout(exerciseName) {
+        function addExerciseToWorkout(exerciseName, options) {
             if (!currentWorkout) return;
+            const shouldScroll = !options || options.scroll !== false;
 
             // Nový cvik = pořád pauza, dokud nezadáš váhu první série.
             startResting();
@@ -1613,7 +1869,7 @@
 
             const newIdx = currentWorkout.exercises.length - 1;
             const block = document.getElementById(`ex-block-${newIdx}`);
-            if (block) block.scrollIntoView({ behavior: "smooth", block: "start" });
+            if (block && shouldScroll) block.scrollIntoView({ behavior: "smooth", block: "start" });
 
             fetchRecord(exerciseName).then(rec => {
                 if (!rec) return;
@@ -1797,8 +2053,13 @@
                 exBlock.innerHTML = `
                     <div class="exercise-header">
                         <span>${escapeHtml(ex.name)}</span>
-                        <button class="btn btn-sm btn-danger" onclick="removeExercise(${exIdx})">Smazat</button>
+                        <div class="ex-tools">
+                            <button class="btn btn-sm btn-secondary" onclick="openHistoryForExercise(${exIdx})" aria-label="Historie a graf">📈</button>
+                            <button class="btn btn-sm btn-secondary" onclick="openPlateCalc(${exIdx})" aria-label="Kalkulačka kotoučů">🧮</button>
+                            <button class="btn btn-sm btn-danger" onclick="removeExercise(${exIdx})" aria-label="Odebrat cvik">🗑</button>
+                        </div>
                     </div>
+                    <input type="text" class="note-input" placeholder="📝 Poznámka (například: sedačka na 4, široký úchop)" value="${escapeHtml(getNotes()[ex.name] || "")}" onchange="saveNoteFor(${exIdx}, this.value)">
                     <div class="history-text" id="hist-${exIdx}">${escapeHtml(historyTextFor(ex))}</div>
                     <div class="history-text" id="rec-${exIdx}" style="color: var(--warning);">${escapeHtml(recordTextFor(ex.name))}</div>
                     <div class="overload-box" id="ovl-${exIdx}">${overloadStatus.html}</div>
@@ -1892,6 +2153,363 @@
             renderWorkoutExercises();
         }
 
+        // ---------- POZNÁMKY KE CVIKŮM ----------
+
+        function getNotes() {
+            try {
+                return JSON.parse(localStorage.getItem("gym_notes") || "{}") || {};
+            } catch(e) {
+                return {};
+            }
+        }
+
+        function saveNoteFor(exIdx, value) {
+            const ex = currentWorkout && currentWorkout.exercises[exIdx];
+            if (!ex) return;
+            const notes = getNotes();
+            const text = String(value || "").trim();
+            if (text) notes[ex.name] = text;
+            else delete notes[ex.name];
+            localStorage.setItem("gym_notes", JSON.stringify(notes));
+        }
+
+        // ---------- HISTORIE A GRAF CVIKU ----------
+
+        // Odhad maximální váhy na 1 opakování (vzorec Epley)
+        function estimateOneRepMax(weight, reps) {
+            const w = num(weight), r = num(reps);
+            if (w <= 0 || r <= 0) return 0;
+            if (r === 1) return w;
+            return w * (1 + r / 30);
+        }
+
+        function readJson(key, fallback) {
+            try {
+                const v = JSON.parse(localStorage.getItem(key) || "null");
+                return v === null ? fallback : v;
+            } catch(e) {
+                return fallback;
+            }
+        }
+
+        function getLocalLog() { return readJson("gym_local_log", {}); }
+        function getFullHistoryCache() { return readJson("gym_full_history", {}); }
+        function getLastByType() { return readJson("gym_last_by_type", {}); }
+
+        // Každý ukončený trénink se uloží i do telefonu (historie funguje i bez signálu)
+        function addToLocalLog(name, datum, cas, sets) {
+            const log = getLocalLog();
+            const key = datum + " " + cas;
+            const list = (log[name] || []).filter(s => (s.datum + " " + s.cas) !== key);
+            list.push({ datum: datum, cas: cas, sets: sets });
+            log[name] = list.slice(-60);
+            localStorage.setItem("gym_local_log", JSON.stringify(log));
+        }
+
+        function sessionTime(s) {
+            const d = String(s.datum || "").match(/(\d{1,2})\.\s*(\d{1,2})\.\s*(\d{4})/);
+            const t = String(s.cas || "").match(/(\d{1,2}):(\d{2})/);
+            if (!d) return 0;
+            return new Date(Number(d[3]), Number(d[2]) - 1, Number(d[1]), t ? Number(t[1]) : 0, t ? Number(t[2]) : 0).getTime();
+        }
+
+        function mergeSessions(a, b) {
+            const map = {};
+            (a || []).concat(b || []).forEach(s => {
+                if (!s || !Array.isArray(s.sets)) return;
+                map[s.datum + " " + s.cas] = s;
+            });
+            return Object.values(map).sort((x, y) => sessionTime(x) - sessionTime(y));
+        }
+
+        async function fetchExerciseHistory(name) {
+            if (!navigator.onLine || !GOOGLE_SCRIPT_URL) return null;
+            try {
+                const res = await fetchWithTimeout(
+                    `${GOOGLE_SCRIPT_URL}?action=getExerciseHistory&exercise=${encodeURIComponent(name)}`,
+                    {},
+                    10000
+                );
+                const data = await res.json();
+                return Array.isArray(data) ? data : null;
+            } catch(e) {
+                return null;
+            }
+        }
+
+        let historyOpenName = null;
+
+        function openHistoryForExercise(exIdx) {
+            const ex = currentWorkout && currentWorkout.exercises[exIdx];
+            if (ex) openHistory(ex.name);
+        }
+
+        async function openHistory(name) {
+            historyOpenName = name;
+            document.getElementById("history-title").innerText = "📈 " + name;
+            document.getElementById("history-modal").style.display = "flex";
+
+            const renderNow = (status) => {
+                const server = getFullHistoryCache()[name] || [];
+                const local = getLocalLog()[name] || [];
+                renderHistory(mergeSessions(server, local), status);
+            };
+
+            renderNow(navigator.onLine ? "Načítám z Google Tabulky…" : "Bez signálu - ukazuji data uložená v telefonu.");
+
+            const data = await fetchExerciseHistory(name);
+            if (historyOpenName !== name) return; // mezitím otevřel jiný cvik
+            if (data) {
+                const cache = getFullHistoryCache();
+                cache[name] = data;
+                localStorage.setItem("gym_full_history", JSON.stringify(cache));
+                renderNow("");
+            } else if (navigator.onLine) {
+                renderNow("Z tabulky se nepodařilo načíst - ukazuji data uložená v telefonu.");
+            }
+        }
+
+        function renderHistory(sessions, status) {
+            const body = document.getElementById("history-body");
+            const statusHtml = status ? `<div class="history-text" style="margin-bottom:8px;">${escapeHtml(status)}</div>` : "";
+
+            const rows = sessions.map(s => {
+                const best = bestSetOf(s.sets);
+                let oneRepMax = 0, volume = 0;
+                s.sets.forEach(x => {
+                    oneRepMax = Math.max(oneRepMax, estimateOneRepMax(x.vaha, x.opakovani));
+                    volume += num(x.vaha) * num(x.opakovani);
+                });
+                return { datum: s.datum, cas: s.cas, sets: s.sets, best: best, oneRepMax: oneRepMax, volume: volume };
+            }).filter(r => r.best);
+
+            if (rows.length === 0) {
+                body.innerHTML = statusHtml + '<div style="font-size:0.85rem; color: var(--text-muted);">Zatím žádná historie tohoto cviku.</div>';
+                return;
+            }
+
+            let bestEver = null, bestOneRepMax = 0;
+            rows.forEach(r => {
+                if (isBetterSet(r.best, bestEver)) bestEver = r.best;
+                bestOneRepMax = Math.max(bestOneRepMax, r.oneRepMax);
+            });
+
+            let html = statusHtml;
+            html += `
+                <div class="summary-grid">
+                    <div class="summary-tile"><span class="status-label">Rekord</span><span class="summary-value">${fmt(bestEver.vaha)} kg × ${bestEver.opakovani}</span></div>
+                    <div class="summary-tile"><span class="status-label">Odhad maxima na 1 opakování</span><span class="summary-value">${fmt(Math.round(bestOneRepMax * 10) / 10)} kg</span></div>
+                    <div class="summary-tile"><span class="status-label">Tréninků</span><span class="summary-value">${rows.length}</span></div>
+                    <div class="summary-tile"><span class="status-label">Naposledy</span><span class="summary-value" style="font-size:0.95rem;">${escapeHtml(rows[rows.length - 1].datum)}</span></div>
+                </div>`;
+
+            if (rows.length >= 2) {
+                html += `<div id="history-chart"></div>`;
+            } else {
+                html += `<div class="history-text">Graf se ukáže od 2 tréninků.</div>`;
+            }
+
+            html += `<div class="history-text" style="margin:4px 0 8px 0;">Odhad maximální váhy na 1 opakování = kolik bys asi zvedl jednou (vzorec Epley z nejlepší série).</div>`;
+
+            html += rows.slice().reverse().map(r => `
+                <div class="history-session">
+                    <strong>${escapeHtml(r.datum)}</strong> <small>${escapeHtml(r.cas || "")}</small><br>
+                    ${r.sets.map(x => `${fmt(num(x.vaha))}×${num(x.opakovani)}`).join(", ")}<br>
+                    <small>Nejtěžší: ${fmt(r.best.vaha)} kg × ${r.best.opakovani} · Odhad maxima: ${fmt(Math.round(r.oneRepMax * 10) / 10)} kg · Objem: ${fmt(r.volume)} kg</small>
+                </div>`).join("");
+
+            body.innerHTML = html;
+
+            if (rows.length >= 2) {
+                drawHistoryChart(document.getElementById("history-chart"), rows.slice(-20));
+            }
+        }
+
+        // Spojnicový graf: nejtěžší série a odhad maximální váhy (obojí v kg, jedna osa)
+        function drawHistoryChart(container, rows) {
+            const COLOR_WEIGHT = "#0ea5e9";
+            const COLOR_MAX = "#d97706";
+            const W = 340, H = 200, PL = 38, PR = 44, PT = 14, PB = 26;
+            const plotW = W - PL - PR, plotH = H - PT - PB;
+            const n = rows.length;
+
+            const values = [];
+            rows.forEach(r => { values.push(r.best.vaha, r.oneRepMax); });
+            let lo = Math.min(...values), hi = Math.max(...values);
+            if (hi === lo) { lo -= 5; hi += 5; }
+            const pad = (hi - lo) * 0.1;
+            lo = Math.max(0, lo - pad);
+            hi = hi + pad;
+
+            const x = i => PL + (n === 1 ? plotW / 2 : i * plotW / (n - 1));
+            const y = v => PT + (hi - v) / (hi - lo) * plotH;
+
+            let svg = `<svg viewBox="0 0 ${W} ${H}" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="Graf vývoje nejtěžší série a odhadu maximální váhy" style="touch-action: pan-y;">`;
+
+            // Vodorovné pomocné čáry + popisky osy
+            [lo, (lo + hi) / 2, hi].forEach(v => {
+                svg += `<line x1="${PL}" x2="${W - PR}" y1="${y(v)}" y2="${y(v)}" stroke="#334155" stroke-width="1"/>`;
+                svg += `<text x="${PL - 6}" y="${y(v) + 3}" text-anchor="end" fill="#94a3b8" font-size="10">${fmt(Math.round(v))}</text>`;
+            });
+            svg += `<text x="${PL}" y="${H - 6}" text-anchor="start" fill="#94a3b8" font-size="10">${escapeHtml(rows[0].datum)}</text>`;
+            svg += `<text x="${W - PR}" y="${H - 6}" text-anchor="end" fill="#94a3b8" font-size="10">${escapeHtml(rows[n - 1].datum)}</text>`;
+
+            // Svislá čára při dotyku
+            svg += `<line id="chart-cross" x1="0" x2="0" y1="${PT}" y2="${PT + plotH}" stroke="#94a3b8" stroke-width="1" stroke-dasharray="3 3" visibility="hidden"/>`;
+
+            const line = (key, color, dash) => {
+                const pts = rows.map((r, i) => `${x(i)},${y(key(r))}`).join(" ");
+                let s = `<polyline points="${pts}" fill="none" stroke="${color}" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"${dash ? ` stroke-dasharray="${dash}"` : ""}/>`;
+                rows.forEach((r, i) => {
+                    s += `<circle cx="${x(i)}" cy="${y(key(r))}" r="4" fill="${color}" stroke="#1e293b" stroke-width="2"/>`;
+                });
+                return s;
+            };
+            svg += line(r => r.oneRepMax, COLOR_MAX, "6 4");
+            svg += line(r => r.best.vaha, COLOR_WEIGHT, "");
+
+            // Hodnoty na konci čar (posunuté, aby se nepřekrývaly)
+            const last = rows[n - 1];
+            let yMax = y(last.oneRepMax), yW = y(last.best.vaha);
+            if (Math.abs(yMax - yW) < 12) {
+                if (yMax <= yW) { yMax -= 6; yW += 6; } else { yMax += 6; yW -= 6; }
+            }
+            svg += `<text x="${x(n - 1) + 8}" y="${yMax + 3}" fill="#f8fafc" font-size="10">${fmt(Math.round(last.oneRepMax))}</text>`;
+            svg += `<text x="${x(n - 1) + 8}" y="${yW + 3}" fill="#f8fafc" font-size="10">${fmt(last.best.vaha)}</text>`;
+            svg += `</svg>`;
+
+            container.innerHTML = `
+                <div class="chart-legend">
+                    <span><svg width="22" height="8"><line x1="0" x2="22" y1="4" y2="4" stroke="${COLOR_WEIGHT}" stroke-width="2"/></svg>Nejtěžší série (kg)</span>
+                    <span><svg width="22" height="8"><line x1="0" x2="22" y1="4" y2="4" stroke="${COLOR_MAX}" stroke-width="2" stroke-dasharray="6 4"/></svg>Odhad maxima na 1 opakování (kg)</span>
+                </div>
+                <div class="chart-wrap">${svg}<div class="chart-tip"></div></div>`;
+
+            const svgEl = container.querySelector("svg[role='img']");
+            const tip = container.querySelector(".chart-tip");
+            const cross = container.querySelector("#chart-cross");
+
+            const show = (e) => {
+                const rect = svgEl.getBoundingClientRect();
+                const sx = (e.clientX - rect.left) / rect.width * W;
+                let i = n === 1 ? 0 : Math.round((sx - PL) / (plotW / (n - 1)));
+                i = Math.max(0, Math.min(n - 1, i));
+                const r = rows[i];
+                cross.setAttribute("x1", x(i));
+                cross.setAttribute("x2", x(i));
+                cross.setAttribute("visibility", "visible");
+                tip.innerHTML = `<strong>${escapeHtml(r.datum)}</strong><br>Nejtěžší: ${fmt(r.best.vaha)} kg × ${r.best.opakovani}<br>Odhad maxima: ${fmt(Math.round(r.oneRepMax * 10) / 10)} kg`;
+                tip.style.display = "block";
+                const px = x(i) / W * rect.width;
+                const tipW = tip.offsetWidth;
+                tip.style.left = Math.max(0, Math.min(rect.width - tipW, px - tipW / 2)) + "px";
+            };
+            const hide = () => {
+                tip.style.display = "none";
+                cross.setAttribute("visibility", "hidden");
+            };
+            svgEl.addEventListener("pointerdown", show);
+            svgEl.addEventListener("pointermove", show);
+            svgEl.addEventListener("pointerleave", hide);
+        }
+
+        // ---------- KALKULAČKA KOTOUČŮ ----------
+
+        const PLATES = [25, 20, 15, 10, 5, 2.5, 1.25];
+
+        function openPlateCalc(exIdx) {
+            let weight = "";
+            const ex = exIdx >= 0 && currentWorkout ? currentWorkout.exercises[exIdx] : null;
+            if (ex) {
+                const filled = ex.sets.filter(s => s.weight !== "");
+                if (filled.length) weight = filled[filled.length - 1].weight;
+                else if (ex.history && ex.history.length) weight = ex.history[0].vaha;
+            }
+            document.getElementById("plate-target").value = weight;
+            document.getElementById("plate-bar").value = localStorage.getItem("gym_plate_bar") || "20";
+            document.getElementById("plate-modal").style.display = "flex";
+            calculatePlates();
+        }
+
+        function calculatePlates() {
+            const barValue = document.getElementById("plate-bar").value;
+            localStorage.setItem("gym_plate_bar", barValue);
+            const bar = Number(barValue);
+            const target = num(document.getElementById("plate-target").value);
+            const out = document.getElementById("plate-result");
+
+            if (!target) {
+                out.innerHTML = '<div class="history-text">Zadej cílovou váhu.</div>';
+                return;
+            }
+            if (target < bar) {
+                out.innerHTML = `<div style="color: var(--warning); font-size:0.85rem;">Cílová váha je menší než samotná osa (${fmt(bar)} kg).</div>`;
+                return;
+            }
+
+            const perSide = round2((target - bar) / 2);
+            let rest = perSide;
+            const used = [];
+            PLATES.forEach(p => {
+                while (rest >= p - 0.0001) {
+                    used.push(p);
+                    rest = round2(rest - p);
+                }
+            });
+            const platesTotal = round2(2 * (perSide - rest));
+            const achieved = round2(bar + platesTotal);
+
+            let html = `<div class="plate-answer">Na každou stranu: ${used.length ? used.map(p => fmt(p)).join(" + ") + " kg" : "nic, jen osa"}</div>`;
+            if (used.length) {
+                html += `<div class="plate-row">${used.map(p => `<span class="plate-chip">${fmt(p)}</span>`).join("")}</div>`;
+            }
+            if (rest > 0.001) {
+                html += `<div style="color: var(--warning); font-size:0.85rem; margin-top:6px;">Přesně ${fmt(target)} kg z kotoučů nesložíš. Nejbližší nižší váha: ${fmt(achieved)} kg.</div>`;
+            }
+            html += `<div class="history-text" style="margin-top:6px;">Celkem: ${bar ? "osa " + fmt(bar) + " kg + " : ""}kotouče ${fmt(platesTotal)} kg = ${fmt(achieved)} kg</div>`;
+            out.innerHTML = html;
+        }
+
+        // ---------- PŘEHLED PO TRÉNINKU ----------
+
+        function showWorkoutSummary(s) {
+            const tile = (label, value) => `<div class="summary-tile"><span class="status-label">${label}</span><span class="summary-value">${value}</span></div>`;
+
+            let html = `<div class="summary-grid">
+                ${tile("Celkový čas", formatSeconds(s.totalSec))}
+                ${tile("Čistý čas cvičení", formatSeconds(s.netSec))}
+                ${tile("Pauzy celkem", formatSeconds(s.restSec))}
+                ${tile("Objem", fmt(s.volume) + " kg")}
+                ${tile("Cviky / série", s.exercisesCount + " / " + s.setsCount)}
+                ${tile("Spáleno (odhad)", s.kcal + " kcal")}
+            </div>`;
+
+            html += `<div class="summary-section"><h4>📊 Proti minulému tréninku ${escapeHtml(s.type)}</h4>`;
+            if (s.prev && s.setsCount > 0) {
+                html += `Minule (${escapeHtml(s.prev.datum)}): objem ${fmt(s.prev.volume)} kg → dnes ${fmt(s.volume)} kg
+                    <span class="chip ${diffClass(s.volume - s.prev.volume, "chip-")}">${signed(s.volume - s.prev.volume)} kg</span><br>
+                    Čistý čas: ${formatSeconds(s.prev.netSec)} → ${formatSeconds(s.netSec)}`;
+            } else if (s.setsCount > 0) {
+                html += `První trénink ${escapeHtml(s.type)} v aplikaci. Příště tu uvidíš porovnání.`;
+            } else {
+                html += `Žádná zapsaná série.`;
+            }
+            html += `</div>`;
+
+            html += `<div class="summary-section"><h4>🏆 Nové rekordy</h4>`;
+            html += s.records.length ? s.records.map(r => escapeHtml(r)).join("<br>") : "Tentokrát bez nového rekordu.";
+            html += `</div>`;
+
+            if (s.progress.length) {
+                html += `<div class="summary-section"><h4>📈 Cviky proti minule</h4>`;
+                html += s.progress.map(p => `<strong>${escapeHtml(p.name)}</strong>: ${escapeHtml(p.text)}`).join("<br>");
+                html += `</div>`;
+            }
+
+            document.getElementById("summary-body").innerHTML = html;
+            document.getElementById("summary-modal").style.display = "flex";
+        }
+
         // ---------- UKONČENÍ A ODESLÁNÍ ----------
 
         async function finishWorkout() {
@@ -1909,9 +2527,25 @@
             const burnedKcal = calculateBurnedCalories(netSec, currentWorkout.type);
 
             const dataToSend = [];
+            const datumStr = start.toLocaleDateString("cs-CZ");
+            const casStr = start.toLocaleTimeString([], {hour: '2-digit', minute:'2-digit'});
+            const summary = {
+                type: currentWorkout.type,
+                datum: datumStr,
+                totalSec: totalSec,
+                netSec: netSec,
+                restSec: restSec,
+                kcal: burnedKcal,
+                volume: 0,
+                setsCount: 0,
+                exercisesCount: 0,
+                records: [],
+                progress: []
+            };
 
             currentWorkout.exercises.forEach(ex => {
                 const overloadStatus = evaluateOverload(ex);
+                const newRecord = newRecordInfo(ex); // musí být PŘED uložením nového rekordu
                 const doneSets = [];
 
                 ex.sets.forEach((set, i) => {
@@ -1941,9 +2575,24 @@
                 // Dnešní výkon si telefon zapamatuje pro příští porovnání (i bez signálu)
                 if (doneSets.length > 0) {
                     saveHistoryToCache(ex.name, doneSets);
-                    updateRecord(ex.name, doneSets, start.toLocaleDateString("cs-CZ"));
+                    updateRecord(ex.name, doneSets, datumStr);
+                    addToLocalLog(ex.name, datumStr, casStr, doneSets);
+
+                    summary.exercisesCount++;
+                    summary.setsCount += doneSets.length;
+                    doneSets.forEach(s => summary.volume += s.vaha * s.opakovani);
+                    summary.progress.push({ name: ex.name, text: overloadStatus.rawText });
+                    if (newRecord) summary.records.push(`${ex.name}: ${fmt(newRecord.vaha)} kg × ${newRecord.opakovani}`);
                 }
             });
+
+            // Porovnání s minulým tréninkem stejného typu
+            const lastByType = getLastByType();
+            summary.prev = lastByType[summary.type] || null;
+            if (summary.setsCount > 0) {
+                lastByType[summary.type] = { datum: datumStr, volume: summary.volume, netSec: netSec, setsCount: summary.setsCount };
+                localStorage.setItem("gym_last_by_type", JSON.stringify(lastByType));
+            }
 
             if (dataToSend.length === 0) {
                 dataToSend.push({
@@ -1970,12 +2619,20 @@
             currentWorkout = null;
             persistCurrentWorkout();
             resetToSetup();
+            document.getElementById("rest-alert").style.display = "none";
+            document.getElementById("status-box").classList.remove("rest-over");
 
+            showWorkoutSummary(summary);
+
+            const sendStatus = document.getElementById("summary-send-status");
+            sendStatus.innerText = "📤 Odesílám do Google Tabulek…";
             const remaining = await processPendingQueue();
             if (remaining === 0) {
-                alert("Trénink byl úspěšně odeslán do Google Tabulek!");
+                sendStatus.innerText = "✅ Odesláno do Google Tabulek.";
+            } else if (remaining === null) {
+                sendStatus.innerText = "📤 Odesílá se na pozadí.";
             } else {
-                alert("Trénink je bezpečně uložen v telefonu. Odešle se automaticky, jakmile bude signál.");
+                sendStatus.innerText = "💾 Uloženo v telefonu. Odešle se samo, jakmile bude signál.";
             }
         }
     </script>
