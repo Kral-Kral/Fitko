@@ -109,6 +109,18 @@
  
         .profile-summary { background: #0f172a; padding: 12px; border-radius: 8px; border: 1px solid var(--border-color); margin-bottom: 12px; font-size: 0.85rem; }
         .profile-summary p { margin-bottom: 4px; display: flex; justify-content: space-between; }
+ 
+        /* SPOTIFY - lišta přilepená dole */
+        body.has-spotify { padding-bottom: 90px; }
+        .spotify-bar { position: fixed; left: 0; right: 0; bottom: 0; background: #111827; border-top: 2px solid #1db954; padding: 8px 12px; display: none; z-index: 50; }
+        .spotify-inner { max-width: 800px; margin: 0 auto; display: flex; align-items: center; gap: 10px; }
+        .spotify-cover { width: 44px; height: 44px; border-radius: 4px; object-fit: cover; background: #1e293b; flex-shrink: 0; visibility: hidden; }
+        .spotify-info { flex: 1; min-width: 0; font-size: 0.8rem; }
+        .spotify-title { font-weight: bold; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+        .spotify-artist { color: var(--text-muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+        .spotify-small { color: var(--text-muted); font-size: 0.7rem; word-break: break-all; }
+        .spotify-btn { width: 44px; height: 44px; border-radius: 50%; border: none; background: #1db954; color: #000; font-size: 1.1rem; cursor: pointer; flex-shrink: 0; }
+        .spotify-btn.secondary { background: #1e293b; color: #fff; border: 1px solid var(--border-color); }
     </style>
 </head>
 <body>
@@ -257,7 +269,31 @@
         </div>
     </div>
  
+    <!-- SPOTIFY LIŠTA -->
+    <div id="spotify-bar" class="spotify-bar">
+        <div class="spotify-inner" id="spotify-connected" style="display:none;">
+            <img id="spotify-cover" class="spotify-cover" alt="">
+            <div class="spotify-info">
+                <div id="spotify-title" class="spotify-title">Nic nehraje</div>
+                <div id="spotify-artist" class="spotify-artist">Pusť hudbu ve Spotify v telefonu</div>
+            </div>
+            <button class="spotify-btn secondary" onclick="spotifyCommand('previous')" aria-label="Předchozí písnička">⏮</button>
+            <button class="spotify-btn" id="spotify-play-btn" onclick="spotifyTogglePlay()" aria-label="Přehrát nebo pozastavit">▶</button>
+            <button class="spotify-btn secondary" onclick="spotifyCommand('next')" aria-label="Další písnička">⏭</button>
+        </div>
+        <div class="spotify-inner" id="spotify-login" style="display:none;">
+            <div class="spotify-info">
+                <div class="spotify-title">🎵 Spotify není připojené</div>
+                <div class="spotify-small" id="spotify-redirect-info"></div>
+            </div>
+            <button class="btn btn-sm" style="background:#1db954; color:#000;" onclick="spotifyLogin()">Připojit</button>
+        </div>
+    </div>
+ 
     <script>
+        // --- SPOTIFY: SEM VLOŽ "Client ID" ZE SPOTIFY DEVELOPER DASHBOARDU ---
+        const SPOTIFY_CLIENT_ID = "";
+ 
         // --- VYPLŇTE VAŠI URL ADRESU Z GOOGLE APPS SCRIPTU ---
         const GOOGLE_SCRIPT_URL = "https://script.google.com/macros/s/AKfycbyVVH2RfLKLr8dFEPR4ssTzk5V7LH3jcNLF1VF2qj98g8d4ktscL0CVvoW4w_G1rj_a/exec";
  
@@ -328,7 +364,274 @@
  
             // Pojistka: každou minutu zkusit odeslat, co čeká
             setInterval(processPendingQueue, 60000);
+ 
+            spotifyInit();
         };
+ 
+        // ---------- SPOTIFY ----------
+        // Funguje jako dálkové ovládání: hudba hraje ve Spotify v telefonu,
+        // tady jen přepínáš písničky. Vyžaduje Spotify Premium.
+ 
+        const SPOTIFY_REDIRECT_URI = window.location.origin + window.location.pathname;
+        const SPOTIFY_SCOPES = "user-read-playback-state user-modify-playback-state user-read-currently-playing";
+        const SPOTIFY_TOKEN_URL = "https://accounts.spotify.com/api/token";
+        let spotifyIsPlaying = false;
+        let spotifyRefreshPromise = null;
+ 
+        function base64Url(bytes) {
+            let s = "";
+            bytes.forEach(b => s += String.fromCharCode(b));
+            return btoa(s).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+        }
+ 
+        function randomString(length) {
+            const arr = new Uint8Array(length);
+            crypto.getRandomValues(arr);
+            return base64Url(arr).slice(0, length);
+        }
+ 
+        async function sha256Base64Url(text) {
+            const hash = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(text));
+            return base64Url(new Uint8Array(hash));
+        }
+ 
+        function spotifyGetTokens() {
+            try {
+                return JSON.parse(localStorage.getItem("spotify_tokens") || "null");
+            } catch(e) {
+                return null;
+            }
+        }
+ 
+        function spotifySaveTokens(data) {
+            const tokens = spotifyGetTokens() || {};
+            tokens.access_token = data.access_token;
+            if (data.refresh_token) tokens.refresh_token = data.refresh_token;
+            tokens.expires_at = Date.now() + ((data.expires_in || 3600) - 60) * 1000;
+            localStorage.setItem("spotify_tokens", JSON.stringify(tokens));
+        }
+ 
+        function spotifyLogout() {
+            localStorage.removeItem("spotify_tokens");
+            spotifyRenderState();
+        }
+ 
+        async function spotifyLogin() {
+            if (!SPOTIFY_CLIENT_ID) return;
+            const verifier = randomString(64);
+            localStorage.setItem("spotify_verifier", verifier);
+            const challenge = await sha256Base64Url(verifier);
+            const params = new URLSearchParams({
+                client_id: SPOTIFY_CLIENT_ID,
+                response_type: "code",
+                redirect_uri: SPOTIFY_REDIRECT_URI,
+                scope: SPOTIFY_SCOPES,
+                code_challenge_method: "S256",
+                code_challenge: challenge
+            });
+            // Rozběhnutý trénink je uložený v telefonu, po návratu ze Spotify se obnoví
+            window.location.href = "https://accounts.spotify.com/authorize?" + params.toString();
+        }
+ 
+        // Po přihlášení vrátí Spotify uživatele zpět na stránku s ?code=...
+        async function spotifyHandleRedirect() {
+            const params = new URLSearchParams(window.location.search);
+            const code = params.get("code");
+            const error = params.get("error");
+            if (!code && !error) return;
+ 
+            window.history.replaceState(null, "", SPOTIFY_REDIRECT_URI);
+ 
+            if (error) {
+                alert("Spotify: přihlášení bylo zrušeno.");
+                return;
+            }
+ 
+            const verifier = localStorage.getItem("spotify_verifier");
+            if (!verifier) return;
+ 
+            try {
+                const res = await fetch(SPOTIFY_TOKEN_URL, {
+                    method: "POST",
+                    headers: { "Content-Type": "application/x-www-form-urlencoded" },
+                    body: new URLSearchParams({
+                        client_id: SPOTIFY_CLIENT_ID,
+                        grant_type: "authorization_code",
+                        code: code,
+                        redirect_uri: SPOTIFY_REDIRECT_URI,
+                        code_verifier: verifier
+                    })
+                });
+                const data = await res.json();
+                if (data.access_token) {
+                    spotifySaveTokens(data);
+                } else {
+                    alert("Spotify: přihlášení se nepovedlo (" + (data.error_description || data.error || "neznámá chyba") + ")");
+                }
+            } catch(e) {
+                alert("Spotify: přihlášení se nepovedlo. Zkontroluj signál.");
+            }
+            localStorage.removeItem("spotify_verifier");
+        }
+ 
+        // Přístup ke Spotify platí hodinu, pak se sám obnoví
+        async function spotifyGetAccessToken() {
+            const tokens = spotifyGetTokens();
+            if (!tokens) return null;
+            if (Date.now() < tokens.expires_at) return tokens.access_token;
+            if (!tokens.refresh_token) return null;
+ 
+            if (!spotifyRefreshPromise) {
+                spotifyRefreshPromise = (async () => {
+                    try {
+                        const res = await fetch(SPOTIFY_TOKEN_URL, {
+                            method: "POST",
+                            headers: { "Content-Type": "application/x-www-form-urlencoded" },
+                            body: new URLSearchParams({
+                                client_id: SPOTIFY_CLIENT_ID,
+                                grant_type: "refresh_token",
+                                refresh_token: tokens.refresh_token
+                            })
+                        });
+                        const data = await res.json();
+                        if (data.access_token) {
+                            spotifySaveTokens(data);
+                            return data.access_token;
+                        }
+                        if (data.error === "invalid_grant") spotifyLogout();
+                        return null;
+                    } catch(e) {
+                        return null;
+                    } finally {
+                        spotifyRefreshPromise = null;
+                    }
+                })();
+            }
+            return spotifyRefreshPromise;
+        }
+ 
+        async function spotifyApi(method, path) {
+            if (!navigator.onLine) return { status: 0 };
+            const token = await spotifyGetAccessToken();
+            if (!token) return { status: 0 };
+            try {
+                const res = await fetchWithTimeout("https://api.spotify.com/v1" + path, {
+                    method: method,
+                    headers: { "Authorization": "Bearer " + token }
+                }, 8000);
+                let data = null;
+                if (res.status === 200) {
+                    try { data = await res.json(); } catch(e) { data = null; }
+                }
+                if (res.status === 401) {
+                    // Přístup vypršel dřív - příště se obnoví
+                    const tokens = spotifyGetTokens();
+                    if (tokens) {
+                        tokens.expires_at = 0;
+                        localStorage.setItem("spotify_tokens", JSON.stringify(tokens));
+                    }
+                }
+                return { status: res.status, data: data };
+            } catch(e) {
+                return { status: 0 };
+            }
+        }
+ 
+        function spotifyShowTrack(title, artist, coverUrl) {
+            document.getElementById("spotify-title").innerText = title;
+            document.getElementById("spotify-artist").innerText = artist;
+            const cover = document.getElementById("spotify-cover");
+            if (coverUrl) {
+                cover.src = coverUrl;
+                cover.style.visibility = "visible";
+            } else {
+                cover.removeAttribute("src");
+                cover.style.visibility = "hidden";
+            }
+            document.getElementById("spotify-play-btn").innerText = spotifyIsPlaying ? "⏸" : "▶";
+        }
+ 
+        async function spotifyRefreshNowPlaying() {
+            if (!SPOTIFY_CLIENT_ID || !spotifyGetTokens()) return;
+            const r = await spotifyApi("GET", "/me/player");
+            if (r.status === 0) return; // bez signálu nic neměnit
+ 
+            if (r.status === 200 && r.data && r.data.item) {
+                const item = r.data.item;
+                spotifyIsPlaying = !!r.data.is_playing;
+                const artist = item.artists
+                    ? item.artists.map(a => a.name).join(", ")
+                    : (item.show ? item.show.name : "");
+                const images = item.album ? item.album.images : (item.images || []);
+                const coverUrl = images && images.length ? images[images.length - 1].url : "";
+                spotifyShowTrack(item.name, artist, coverUrl);
+            } else {
+                spotifyIsPlaying = false;
+                spotifyShowTrack("Nic nehraje", "Pusť hudbu ve Spotify v telefonu", "");
+            }
+        }
+ 
+        function spotifyReportProblem(status) {
+            if (status === 404) {
+                alert("Spotify nenašlo, kde hraješ. Otevři Spotify v telefonu, pusť jakoukoli písničku a zkus to znovu.");
+            } else if (status === 403) {
+                alert("Spotify tohle nedovolilo. Ovládání přehrávání funguje jen se Spotify Premium.");
+            } else if (status === 0) {
+                alert("Spotify: bez signálu nebo nepřipojeno.");
+            }
+        }
+ 
+        async function spotifyCommand(command) {
+            const r = await spotifyApi("POST", command === "next" ? "/me/player/next" : "/me/player/previous");
+            if (r.status !== 200 && r.status !== 204) spotifyReportProblem(r.status);
+            setTimeout(spotifyRefreshNowPlaying, 700);
+        }
+ 
+        async function spotifyTogglePlay() {
+            const wasPlaying = spotifyIsPlaying;
+            const r = await spotifyApi("PUT", wasPlaying ? "/me/player/pause" : "/me/player/play");
+            if (r.status === 200 || r.status === 204) {
+                spotifyIsPlaying = !wasPlaying;
+                document.getElementById("spotify-play-btn").innerText = spotifyIsPlaying ? "⏸" : "▶";
+            } else {
+                spotifyReportProblem(r.status);
+            }
+            setTimeout(spotifyRefreshNowPlaying, 700);
+        }
+ 
+        function spotifyRenderState() {
+            const bar = document.getElementById("spotify-bar");
+            if (!SPOTIFY_CLIENT_ID) {
+                bar.style.display = "none";
+                document.body.classList.remove("has-spotify");
+                return;
+            }
+            bar.style.display = "block";
+            document.body.classList.add("has-spotify");
+ 
+            const loggedIn = !!spotifyGetTokens();
+            document.getElementById("spotify-connected").style.display = loggedIn ? "flex" : "none";
+            document.getElementById("spotify-login").style.display = loggedIn ? "none" : "flex";
+            document.getElementById("spotify-redirect-info").innerText = "Adresa pro Spotify: " + SPOTIFY_REDIRECT_URI;
+        }
+ 
+        async function spotifyInit() {
+            if (!SPOTIFY_CLIENT_ID) {
+                spotifyRenderState();
+                return;
+            }
+            await spotifyHandleRedirect();
+            spotifyRenderState();
+            spotifyRefreshNowPlaying();
+ 
+            // Každých 8 sekund zjistit, co hraje (jen když je aplikace na obrazovce)
+            setInterval(() => {
+                if (document.visibilityState === "visible") spotifyRefreshNowPlaying();
+            }, 8000);
+            document.addEventListener("visibilitychange", () => {
+                if (document.visibilityState === "visible") spotifyRefreshNowPlaying();
+            });
+        }
  
         // ---------- POMOCNÉ FUNKCE ----------
  
