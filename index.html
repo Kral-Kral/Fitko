@@ -281,7 +281,7 @@
         </div>
     </div>
 
-    <div style="text-align:center; color: var(--text-muted); font-size: 0.7rem; margin-top: 8px;">Verze aplikace: 18. 12. 2026 (pauza opravena)</div>
+    <div style="text-align:center; color: var(--text-muted); font-size: 0.7rem; margin-top: 8px;">Verze aplikace: 18. 12. 2026 (pauza oprava 2)</div>
 
     <!-- MODAL: PROFIL & BMR -->
     <div id="profile-modal" class="modal-overlay">
@@ -1824,8 +1824,8 @@
             }
 
             // Upozornění až po první odcvičené sérii (ne při chystání na začátku)
-            const hasDoneSet = currentWorkout && currentWorkout.exercises.some(e => e.sets.some(s => s.reps !== ""));
-            const visible = over && hasDoneSet;
+            // Upozornění vždy, když pauza přesáhne nastavenou délku
+            const visible = over;
 
             // Zvuk + bliknutí jen jednou za každou pauzu
             // Každá pauza (podle času začátku) má své vlastní upozornění
