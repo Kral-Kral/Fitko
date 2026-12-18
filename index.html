@@ -281,6 +281,8 @@
         </div>
     </div>
 
+    <div style="text-align:center; color: var(--text-muted); font-size: 0.7rem; margin-top: 8px;">Verze aplikace: 18. 12. 2026 (pauza opravena)</div>
+
     <!-- MODAL: PROFIL & BMR -->
     <div id="profile-modal" class="modal-overlay">
         <div class="modal-content">
@@ -1699,6 +1701,20 @@
             }
         }
 
+        // Potvrzení opakování = série hotová = pauza VŽDY začíná znovu od nuly.
+        // Pokud už nějaká pauza běžela, její čas se přičte k celkovým pauzám.
+        function restartResting() {
+            if (!currentWorkout) return;
+            const now = Date.now();
+            if (currentWorkout.isResting && currentWorkout.restStartTimestamp) {
+                const elapsed = Math.floor((now - currentWorkout.restStartTimestamp) / 1000);
+                currentWorkout.totalRestSeconds = (currentWorkout.totalRestSeconds || 0) + Math.max(0, elapsed);
+            }
+            currentWorkout.isResting = true;
+            currentWorkout.restStartTimestamp = now;
+            persistCurrentWorkout();
+        }
+
         // ---------- ODPOČET PAUZY ----------
 
         let restTargetSec = 120;
@@ -1812,8 +1828,9 @@
             const visible = over && hasDoneSet;
 
             // Zvuk + bliknutí jen jednou za každou pauzu
-            if (visible && currentWorkout.restAlerted !== true) {
-                currentWorkout.restAlerted = true;
+            // Každá pauza (podle času začátku) má své vlastní upozornění
+            if (visible && currentWorkout.alertedRestStart !== currentWorkout.restStartTimestamp) {
+                currentWorkout.alertedRestStart = currentWorkout.restStartTimestamp;
                 persistCurrentWorkout();
                 playRestAlert();
                 flashScreen();
@@ -2182,7 +2199,7 @@
         // Potvrzení OPAKOVÁNÍ = série hotová = odpočíváš = start pauzy.
         function updateReps(exIdx, setIdx, value) {
             currentWorkout.exercises[exIdx].sets[setIdx].reps = value;
-            startResting();
+            restartResting();
             persistCurrentWorkout();
             refreshExercise(exIdx);
         }
