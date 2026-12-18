@@ -9,7 +9,7 @@
     <meta name="apple-mobile-web-app-status-bar-style" content="black">
     <meta name="apple-mobile-web-app-title" content="Deník">
     <meta name="theme-color" content="#0f172a">
-    <title>Gym Workout Log</title>
+    <title>Tréninkový deník</title>
     <style>
         :root {
             --bg-color: #0f172a;
@@ -117,6 +117,9 @@
         .profile-summary p { margin-bottom: 4px; display: flex; justify-content: space-between; }
 
         /* ODPOČET PAUZY */
+        .rest-flash { position: fixed; inset: 0; background: var(--success); opacity: 0; pointer-events: none; z-index: 200; }
+        .rest-flash.on { animation: restFlash 0.8s ease-in-out 3; }
+        @keyframes restFlash { 0%, 100% { opacity: 0; } 50% { opacity: 0.55; } }
         .rest-alert { grid-column: 1 / -1; display: none; background: var(--success); color: #000; font-weight: bold; padding: 8px; border-radius: 6px; font-size: 0.95rem; }
         .status-box.rest-over { border-color: var(--success); background: #052e16; }
         .rest-target-row { display: flex; align-items: center; gap: 8px; margin-bottom: 16px; font-size: 0.85rem; color: var(--text-muted); }
@@ -183,7 +186,7 @@
     <header>
         <div class="header-spacer"></div>
         <h1>TRÉNINKOVÝ DENÍK</h1>
-        <button class="icon-btn" onclick="openProfileModal()" title="Profil & BMR" aria-label="Profil a BMR">👤</button>
+        <button class="icon-btn" onclick="openProfileModal()" title="Profil a metabolismus" aria-label="Profil a metabolismus">👤</button>
     </header>
 
     <div id="offline-status" class="offline-banner">⚠️ Jste v offline režimu. Data se ukládají v telefonu a odešlou se po připojení.</div>
@@ -198,18 +201,18 @@
         <div id="workout-setup">
             <label style="display:block; margin-bottom: 6px; font-size:0.85rem; color: var(--text-muted);">Vyberte typ tréninku:</label>
             <select id="workout-type">
-                <option value="UPPER">UPPER</option>
-                <option value="LOWER">LOWER</option>
-                <option value="FULL BODY">FULL BODY</option>
-                <option value="PUSH">PUSH</option>
-                <option value="PULL">PULL</option>
-                <option value="LEGS">LEGS</option>
+                <option value="UPPER">Horní polovina těla</option>
+                <option value="LOWER">Dolní polovina těla</option>
+                <option value="FULL BODY">Celé tělo</option>
+                <option value="PUSH">Tlaky (prsa, ramena, triceps)</option>
+                <option value="PULL">Tahy (záda, biceps)</option>
+                <option value="LEGS">Nohy</option>
             </select>
             <label style="display:block; margin-bottom: 6px; font-size:0.85rem; color: var(--text-muted);">Šablona (nepovinné - cviky se načtou samy):</label>
             <select id="template-select" onchange="onTemplateSelect()">
                 <option value="">-- Bez šablony --</option>
             </select>
-            <button class="btn" style="width: 100%; font-size: 1.1rem; padding: 12px;" onclick="startWorkout()">🏋️‍♂️ Start Trénink</button>
+            <button class="btn" style="width: 100%; font-size: 1.1rem; padding: 12px;" onclick="startWorkout()">🏋️‍♂️ Zahájit trénink</button>
 
             <div style="margin-top: 20px;">
                 <div style="font-size:0.85rem; color: var(--text-muted); margin-bottom: 6px;">📋 Moje šablony:</div>
@@ -228,7 +231,7 @@
                     <span id="net-time-display" class="status-value" style="color: var(--accent);">00:00:00</span>
                 </div>
                 <div>
-                    <span class="status-label">Objem kg</span>
+                    <span class="status-label">Objem</span>
                     <span id="total-volume-display" class="status-value" style="color: var(--success);">0 kg</span>
                 </div>
                 <div>
@@ -257,7 +260,7 @@
             <!-- Výběr cviku je POD seznamem cviků, takže se nemusíš posouvat nahoru -->
             <div class="add-exercise-bar">
                 <select id="exercise-select">
-                    <option value="">-- Vybrat cvik ze zásobníku --</option>
+                    <option value="">-- Vyber cvik ze seznamu --</option>
                 </select>
                 <button class="btn" onclick="addSelectedExercise()">+ Přidat</button>
             </div>
@@ -273,7 +276,7 @@
 
             <div class="actions-bar">
                 <button class="btn btn-secondary" onclick="cancelWorkout()">← Zrušit trénink</button>
-                <button class="btn btn-danger" style="flex: 1;" onclick="finishWorkout()">🏁 Ukončit & Odeslat</button>
+                <button class="btn btn-danger" style="flex: 1;" onclick="finishWorkout()">🏁 Ukončit a odeslat</button>
             </div>
         </div>
     </div>
@@ -281,11 +284,11 @@
     <!-- MODAL: PROFIL & BMR -->
     <div id="profile-modal" class="modal-overlay">
         <div class="modal-content">
-            <h3 style="margin-bottom:12px; color: var(--accent);">👤 Osobní Profil & BMR</h3>
+            <h3 style="margin-bottom:12px; color: var(--accent);">👤 Osobní profil a metabolismus</h3>
 
             <div class="profile-summary">
-                <p><span>Bazální metabolismus (BMR):</span> <strong id="bmr-val" style="color:var(--accent);">0 kcal</strong></p>
-                <p><span>Udržovací kalorie (TDEE):</span> <strong id="tdee-val" style="color:var(--success);">0 kcal</strong></p>
+                <p><span>Bazální metabolismus (v klidu za den):</span> <strong id="bmr-val" style="color:var(--accent);">0 kcal</strong></p>
+                <p><span>Udržovací kalorie (s pohybem za den):</span> <strong id="tdee-val" style="color:var(--success);">0 kcal</strong></p>
             </div>
 
             <label style="font-size:0.8rem; color:var(--text-muted); display:block; margin-bottom:2px;">Pohlaví:</label>
@@ -396,6 +399,9 @@
         </div>
     </div>
 
+    <!-- Zelené bliknutí při konci pauzy -->
+    <div id="rest-flash" class="rest-flash"></div>
+
     <!-- SPOTIFY IKONA (zabalená lišta) -->
     <button id="spotify-fab" class="spotify-fab" onclick="spotifySetExpanded(true)" aria-label="Otevřít Spotify">🎵</button>
 
@@ -467,6 +473,20 @@
             "FULL BODY": 6.0
         };
 
+        // České názvy typů tréninku (do tabulky se dál ukládá původní kód, aby sedělo porovnání se starými záznamy)
+        const TYPE_LABELS = {
+            "UPPER": "Horní polovina těla",
+            "LOWER": "Dolní polovina těla",
+            "FULL BODY": "Celé tělo",
+            "PUSH": "Tlaky",
+            "PULL": "Tahy",
+            "LEGS": "Nohy"
+        };
+
+        function typeLabel(type) {
+            return TYPE_LABELS[type] || type;
+        }
+
         const WORKOUT_PARTIES_MAP = {
             "UPPER": ["Prsa", "Záda", "Ramena", "Biceps", "Triceps"],
             "LOWER": ["Kvadry", "Hamstringy", "Zadek", "Lýtka", "Břicho"],
@@ -516,6 +536,7 @@
                 if (document.visibilityState === 'visible') {
                     checkOnlineStatus();
                     processPendingQueue();
+                    keepScreenOn(); // po návratu do aplikace znovu zapnout
                 }
             });
 
@@ -1395,7 +1416,7 @@
             if (!currentWorkout) return;
 
             const select = document.getElementById("exercise-select");
-            select.innerHTML = '<option value="">-- Vybrat cvik ze zásobníku --</option>';
+            select.innerHTML = '<option value="">-- Vyber cvik ze seznamu --</option>';
 
             const relevantParties = WORKOUT_PARTIES_MAP[currentWorkout.type] || [];
 
@@ -1559,7 +1580,7 @@
             templates.forEach(t => {
                 const opt = document.createElement("option");
                 opt.value = t.id;
-                opt.textContent = `${t.name} (${t.type}, cviků: ${t.exercises.length})`;
+                opt.textContent = `${t.name} (${typeLabel(t.type)}, cviků: ${t.exercises.length})`;
                 select.appendChild(opt);
             });
             if (templates.some(t => t.id === current)) select.value = current;
@@ -1576,7 +1597,7 @@
 
                 const info = document.createElement("div");
                 const title = document.createElement("strong");
-                title.textContent = `${t.name} (${t.type})`;
+                title.textContent = `${t.name} (${typeLabel(t.type)})`;
                 const detail = document.createElement("small");
                 detail.textContent = t.exercises.join(", ");
                 info.appendChild(title);
@@ -1611,7 +1632,7 @@
                 alert("Nejdřív přidej do tréninku cviky.");
                 return;
             }
-            const name = prompt("Název šablony (například PUSH A):", currentWorkout.type);
+            const name = prompt("Název šablony (například Tlaky A):", typeLabel(currentWorkout.type));
             if (!name || !name.trim()) return;
 
             const templates = getTemplates();
@@ -1636,15 +1657,17 @@
             document.getElementById("workout-setup").style.display = "none";
             document.getElementById("workout-active").style.display = "block";
             document.getElementById("timer").style.display = "inline-block";
-            document.getElementById("panel-title").innerText = "Aktivní: " + currentWorkout.type;
+            document.getElementById("panel-title").innerText = "Probíhá: " + typeLabel(currentWorkout.type);
 
             populateDropdown();
             renderWorkoutExercises();
             startEngine();
+            keepScreenOn();
         }
 
         function resetToSetup() {
             clearInterval(mainInterval);
+            allowScreenOff();
             document.getElementById("workout-active").style.display = "none";
             document.getElementById("workout-setup").style.display = "block";
             document.getElementById("timer").style.display = "none";
@@ -1703,10 +1726,44 @@
             } catch(e) {}
         }
 
+        // Celá obrazovka třikrát zeleně blikne
+        function flashScreen() {
+            const el = document.getElementById("rest-flash");
+            el.classList.remove("on");
+            void el.offsetWidth; // restart animace
+            el.classList.add("on");
+            setTimeout(() => el.classList.remove("on"), 2600);
+        }
+
+        // Obrazovka se během tréninku nevypíná (jinak by upozornění nepřišlo)
+        let wakeLock = null;
+
+        async function keepScreenOn() {
+            if (!currentWorkout || !("wakeLock" in navigator) || wakeLock) return;
+            try {
+                wakeLock = await navigator.wakeLock.request("screen");
+                wakeLock.addEventListener("release", () => { wakeLock = null; });
+            } catch(e) {
+                wakeLock = null;
+            }
+        }
+
+        function allowScreenOff() {
+            if (wakeLock) {
+                wakeLock.release().catch(() => {});
+                wakeLock = null;
+            }
+        }
+
         function playRestAlert() {
             if (navigator.vibrate) {
                 try { navigator.vibrate([300, 150, 300, 150, 300]); } catch(e) {}
             }
+            // iPhone: krátký zvuk, který jen ztiší hudbu ze Spotify a nezastaví ji
+            try {
+                if (navigator.audioSession) navigator.audioSession.type = "transient";
+            } catch(e) {}
+            unlockAudio();
             if (!audioCtx) return;
             try {
                 const start = audioCtx.currentTime + 0.05;
@@ -1750,16 +1807,18 @@
                 display.style.color = "var(--warning)";
             }
 
-            // restAlerted: false = upozornění teprve přijde, true = už bylo
-            // (nebo se nemá ukázat, třeba před první sérií tréninku)
-            if (over && currentWorkout.restAlerted === false) {
+            // Upozornění až po první odcvičené sérii (ne při chystání na začátku)
+            const hasDoneSet = currentWorkout && currentWorkout.exercises.some(e => e.sets.some(s => s.reps !== ""));
+            const visible = over && hasDoneSet;
+
+            // Zvuk + bliknutí jen jednou za každou pauzu
+            if (visible && currentWorkout.restAlerted !== true) {
                 currentWorkout.restAlerted = true;
-                currentWorkout.restAlertShown = true;
                 persistCurrentWorkout();
                 playRestAlert();
+                flashScreen();
             }
 
-            const visible = over && currentWorkout.restAlertShown === true;
             alertEl.style.display = visible ? "block" : "none";
             box.classList.toggle("rest-over", visible);
         }
@@ -2484,13 +2543,13 @@
                 ${tile("Spáleno (odhad)", s.kcal + " kcal")}
             </div>`;
 
-            html += `<div class="summary-section"><h4>📊 Proti minulému tréninku ${escapeHtml(s.type)}</h4>`;
+            html += `<div class="summary-section"><h4>📊 Proti minulému tréninku: ${escapeHtml(typeLabel(s.type))}</h4>`;
             if (s.prev && s.setsCount > 0) {
                 html += `Minule (${escapeHtml(s.prev.datum)}): objem ${fmt(s.prev.volume)} kg → dnes ${fmt(s.volume)} kg
                     <span class="chip ${diffClass(s.volume - s.prev.volume, "chip-")}">${signed(s.volume - s.prev.volume)} kg</span><br>
                     Čistý čas: ${formatSeconds(s.prev.netSec)} → ${formatSeconds(s.netSec)}`;
             } else if (s.setsCount > 0) {
-                html += `První trénink ${escapeHtml(s.type)} v aplikaci. Příště tu uvidíš porovnání.`;
+                html += `První trénink typu ${escapeHtml(typeLabel(s.type))} v aplikaci. Příště tu uvidíš porovnání.`;
             } else {
                 html += `Žádná zapsaná série.`;
             }
